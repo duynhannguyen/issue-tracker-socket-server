@@ -1,33 +1,21 @@
-import express from "express";
-import cors from "cors";
-import dotenv from "dotenv";
-import appRouter from "./routes/index.js";
-import { Server } from "socket.io";
+import { createServer } from "./app.js";
 
-import SocketServices from "./services/socketSevices.js";
-dotenv.config();
-const app = express();
+const {
+  PORT = 3001,
+  SOCKET_SECRET,
+  CLIENT_ORIGINS = "http://localhost:3000,https://issue-tracker-rose.vercel.app",
+} = process.env;
 
-app.use(express.json());
-app.use(
-  cors([
-    "http://localhost:3001",
-    "https://issue-tracker-rose.vercel.app",
-    "http://localhost:3000",
-  ])
-);
-// app.use("/api/v1", appRouter);
-const server = app.listen(process.env.PORT, () => {
-  console.log(`Server is running on PORT ${process.env.PORT}`);
-});
-const io = new Server(server, {
-  cors: {
-    origin: ["http://localhost:3000", "https://issue-tracker-rose.vercel.app"],
-  },
+if (!SOCKET_SECRET || SOCKET_SECRET.length < 32) {
+  console.error("SOCKET_SECRET must be set to at least 32 characters.");
+  process.exit(1);
+}
+
+const { httpServer } = createServer({
+  secret: SOCKET_SECRET,
+  origins: CLIENT_ORIGINS.split(",").map((origin) => origin.trim()),
 });
 
-global.io = io;
-
-global.io.on("connection", SocketServices.connection);
-
-export default app;
+httpServer.listen(PORT, () => {
+  console.log(`Socket server is listening on port ${PORT}`);
+});
