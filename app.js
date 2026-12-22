@@ -45,7 +45,7 @@ export function createServer({
   app.get("/health", (req, res) => res.sendStatus(200));
 
   async function requirePublishToken(req, res, next) {
-    const token = req.headers.authorization?.replace("Bearer ", "");
+    const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
     try {
       await verifyToken(token, secret, "publish");
     } catch {

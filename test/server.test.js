@@ -45,15 +45,18 @@ function openSocket(t, url, token) {
 const nextEvent = (socket, event) =>
   new Promise((resolve) => socket.once(event, resolve));
 
+const connection = (socket) =>
+  new Promise((resolve, reject) => {
+    socket.once("connect", resolve);
+    socket.once("connect_error", reject);
+  });
+
 // Connects a signed-in browser and records every signal it gets.
 async function connect(t, url, sub, groups) {
   const socket = openSocket(t, url, await signToken(browserClaims(sub, groups)));
   socket.received = [];
   socket.onAny((event, data) => socket.received.push([event, data]));
-  await new Promise((resolve, reject) => {
-    socket.once("connect", resolve);
-    socket.once("connect_error", reject);
-  });
+  await connection(socket);
   return socket;
 }
 
@@ -64,12 +67,13 @@ const refusal = (socket) =>
   });
 
 // A string body is sent as it is, so that tests can send broken JSON.
-function postPublish(url, body, token, contentType = "application/json") {
+function postPublish(url, body, token, headers) {
   return fetch(`${url}/publish`, {
     method: "POST",
     headers: {
-      "content-type": contentType,
+      "content-type": "application/json",
       ...(token && { authorization: `Bearer ${token}` }),
+      ...headers,
     },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
@@ -80,11 +84,12 @@ const changed = (room, data = {}) => ({ room, event: "changed", data });
 test("refuses a browser without a token", async (t) => {
   const { url } = await startServer(t);
   const claims = browserClaims("ana", [1]);
+  // Each token is wrong in one way only, so it tests that one check.
   const badTokens = {
     "no token": undefined,
     "another secret": await signToken(claims, { secret: OTHER_SECRET }),
     "expired a minute ago": await signToken(claims, { expiresIn: -60 }),
-    "publish audience": await publishToken(),
+    "publish audience": await signToken({ ...claims, aud: "publish" }),
     "no exp": await signToken(claims, { expiresIn: null }),
     "not HS256": await signToken(claims, { alg: "HS512" }),
     "no sub": await signToken({ aud: "browser", groups: [1] }),
@@ -96,6 +101,14 @@ test("refuses a browser without a token", async (t) => {
     const error = await refusal(openSocket(t, url, token));
     assert.equal(error.message, "unauthorized", name);
   }
+});
+
+test("accepts a browser token that expired 5 seconds ago", async (t) => {
+  const { url } = await startServer(t);
+  const token = await signToken(browserClaims("ana", [1]), { expiresIn: -5 });
+
+  // The app and this server may disagree about the time by a few seconds.
+  await connection(openSocket(t, url, token));
 });
 
 test("sends a group signal only to that group", async (t) => {
@@ -212,6 +225,10 @@ test("refuses publish without a publish token", async (t) => {
     const response = await postPublish(url, body, token);
     assert.equal(response.status, 401, name);
   }
+  const bare = await postPublish(url, body, undefined, {
+    authorization: await publishToken(),
+  });
+  assert.equal(bare.status, 401, "no Bearer prefix");
   // The token is checked before the body is read.
   assert.equal((await postPublish(url, "{")).status, 401);
 
@@ -247,7 +264,9 @@ test("refuses a malformed publish body", async (t) => {
     assert.equal(response.status, 400, name);
     assert.equal(await response.text(), "Bad Request", name);
   }
-  const asText = await postPublish(url, { messages: [good] }, token, "text/plain");
+  const asText = await postPublish(url, { messages: [good] }, token, {
+    "content-type": "text/plain",
+  });
   assert.equal(asText.status, 400, "not sent as JSON");
 
   const anaGotIt = nextEvent(ana, "notified");
