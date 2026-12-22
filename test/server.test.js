@@ -60,10 +60,10 @@ async function connect(t, url, sub, groups) {
   return socket;
 }
 
-const refusal = (socket) =>
+const refusal = (socket, name) =>
   new Promise((resolve, reject) => {
     socket.once("connect_error", resolve);
-    socket.once("connect", () => reject(new Error("the server accepted it")));
+    socket.once("connect", () => reject(new Error(`the server accepted: ${name}`)));
   });
 
 // A string body is sent as it is, so that tests can send broken JSON.
@@ -98,7 +98,7 @@ test("refuses a browser without a token", async (t) => {
   };
 
   for (const [name, token] of Object.entries(badTokens)) {
-    const error = await refusal(openSocket(t, url, token));
+    const error = await refusal(openSocket(t, url, token), name);
     assert.equal(error.message, "unauthorized", name);
   }
 });
